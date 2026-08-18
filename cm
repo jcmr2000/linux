@@ -14,7 +14,6 @@
 # - Boots anteriores
 #
 # Solo lectura: NO modifica configuración ni reinicia servicios.
-# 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
 #
 
 set -u
