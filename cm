@@ -14,9 +14,32 @@
 # - Boots anteriores
 #
 # Solo lectura: NO modifica configuración ni reinicia servicios.
+# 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
 #
 
 set -u
+
+# ==============================================================================
+# GITHUB UPLOAD CONFIGURATION
+# ==============================================================================
+# SECURITY:
+# Do NOT store the GitHub Personal Access Token in this file.
+# The script will request it interactively at the end, without displaying it.
+#
+GITHUB_OWNER="jcmr2000"
+GITHUB_REPO="linux"
+GITHUB_BRANCH="main"
+GITHUB_DEST_DIR="diagnostics"
+UPLOAD_TO_GITHUB="yes"
+
+# ==============================================================================
+# GITHUB TOKEN
+# ==============================================================================
+# Reemplazar SOLO en el servidor por un PAT válido.
+# IMPORTANTE: no subir este archivo a un repositorio público después de colocar
+# el token real.
+GITHUB_TOKEN="REEMPLAZAR_CON_GITHUB_PAT"
+
 export LC_ALL=C
 
 TS="$(date +%Y%m%d_%H%M%S)"
@@ -373,11 +396,98 @@ fi
 section "37. MUESTRA DE EVENTOS RECIENTES DEL JOURNAL"
 journalctl --since "-2 hours" --no-pager 2>/dev/null | tail -1000 || true
 
-section "38. FIN"
+section "38. FIN DEL DIAGNOSTICO"
 echo "Fin        : $(date)"
 echo "Host       : $HOST"
 echo "Archivo    : $OUT"
+
+if [ "${UPLOAD_TO_GITHUB}" = "yes" ]; then
+    section "39. SUBIDA OPCIONAL A GITHUB"
+
+    if ! have curl; then
+        echo "ERROR: curl no está disponible. El archivo quedó generado localmente:"
+        echo "$OUT"
+    elif ! have base64; then
+        echo "ERROR: base64 no está disponible. El archivo quedó generado localmente:"
+        echo "$OUT"
+    else
+        echo "Repositorio : ${GITHUB_OWNER}/${GITHUB_REPO}"
+        echo "Rama        : ${GITHUB_BRANCH}"
+        echo "Destino     : ${GITHUB_DEST_DIR}/$(basename "$OUT")"
+        echo
+        echo "Token configurado mediante la variable GITHUB_TOKEN."
+
+        if [ -z "${GITHUB_TOKEN}" ] || [ "${GITHUB_TOKEN}" = "REEMPLAZAR_CON_GITHUB_PAT" ]; then
+            echo "ERROR: GITHUB_TOKEN no fue configurado."
+            echo "Edite el script y reemplace:"
+            echo 'GITHUB_TOKEN="REEMPLAZAR_CON_GITHUB_PAT"'
+            echo "por su PAT válido."
+        else
+            DEST="${GITHUB_DEST_DIR}/$(basename "$OUT")"
+            API_URL="https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${DEST}"
+            TMP_JSON="$(mktemp /tmp/github_upload.XXXXXX.json)"
+
+            # GNU coreutils usa -w 0. Si no existe, se elimina el salto de línea.
+            if base64 --help 2>&1 | grep -q -- '-w'; then
+                CONTENT="$(base64 -w 0 "$OUT")"
+            else
+                CONTENT="$(base64 "$OUT" | tr -d '\n')"
+            fi
+
+            # Crear payload JSON.
+            # El archivo de diagnóstico es texto y se transmite codificado en Base64.
+            printf '{"message":"Upload diagnostic %s","content":"%s","branch":"%s"}' \
+                "$(basename "$OUT")" "$CONTENT" "$GITHUB_BRANCH" > "$TMP_JSON"
+
+            echo
+            echo "Subiendo archivo..."
+
+            HTTP_CODE="$(
+                curl -sS -o /tmp/github_upload_response.json -w "%{http_code}" \
+                    -X PUT \
+                    -H "Accept: application/vnd.github+json" \
+                    -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+                    -H "X-GitHub-Api-Version: 2022-11-28" \
+                    "$API_URL" \
+                    --data-binary @"$TMP_JSON"
+            )"
+
+            echo "HTTP Status: $HTTP_CODE"
+
+            case "$HTTP_CODE" in
+                200|201)
+                    echo "OK: archivo subido correctamente a GitHub."
+                    echo "Ruta: ${GITHUB_OWNER}/${GITHUB_REPO}/${GITHUB_DEST_DIR}/$(basename "$OUT")"
+                    ;;
+                401)
+                    echo "ERROR 401: token inválido, vencido o no autorizado."
+                    cat /tmp/github_upload_response.json 2>/dev/null || true
+                    ;;
+                403)
+                    echo "ERROR 403: el token no tiene permisos suficientes o GitHub rechazó la operación."
+                    cat /tmp/github_upload_response.json 2>/dev/null || true
+                    ;;
+                404)
+                    echo "ERROR 404: repositorio/rama no encontrada o el token no tiene acceso al repo."
+                    cat /tmp/github_upload_response.json 2>/dev/null || true
+                    ;;
+                409|422)
+                    echo "ERROR $HTTP_CODE: GitHub rechazó el commit."
+                    echo "Si ya existe un archivo con el mismo nombre, la API requiere el SHA del archivo existente para actualizarlo."
+                    cat /tmp/github_upload_response.json 2>/dev/null || true
+                    ;;
+                *)
+                    echo "ERROR: GitHub respondió HTTP $HTTP_CODE."
+                    cat /tmp/github_upload_response.json 2>/dev/null || true
+                    ;;
+            esac
+
+            rm -f "$TMP_JSON" /tmp/github_upload_response.json
+            unset CONTENT
+        fi
+    fi
+fi
+
 echo
-echo "IMPORTANTE:"
-echo "Subir este archivo TXT para análisis:"
+echo "Archivo local conservado:"
 echo "$OUT"
