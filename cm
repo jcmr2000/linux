@@ -1,121 +1,383 @@
-echo "============================================================"
-echo " 1. INFORMACION GENERAL"
-echo "============================================================"
-date
-hostnamectl 2>/dev/null
-uname -a
-uptime
-who -b
+#!/usr/bin/env bash
+#
+# nsa_full_linux_diagnostic.sh
+#
+# Diagnóstico integral de:
+# - Crash/reboot inesperado
+# - Kernel panic / OOPS / lockup / watchdog
+# - OOM / presión de memoria
+# - Storage / filesystem / I/O
+# - Hardware / MCE / temperatura
+# - Red / sockets / DNS
+# - Apache/httpd / Nginx / PHP / MySQL-MariaDB
+# - Procesos, carga y servicios
+# - Boots anteriores
+#
+# Solo lectura: NO modifica configuración ni reinicia servicios.
+#
 
-echo
-echo "============================================================"
-echo " 2. HISTORIAL DE BOOTS"
-echo "============================================================"
-journalctl --list-boots --no-pager
+set -u
+export LC_ALL=C
 
-echo
-echo "============================================================"
-echo " 3. HISTORIAL DE REBOOT / SHUTDOWN / CRASH"
-echo "============================================================"
-last -x | head -50
+TS="$(date +%Y%m%d_%H%M%S)"
+HOST="$(hostname -s 2>/dev/null || hostname)"
+OUT="${PWD}/nsa_linux_diagnostic_${HOST}_${TS}.txt"
 
-echo
-echo "============================================================"
-echo " 4. ERRORES DEL BOOT ACTUAL"
-echo "============================================================"
-journalctl -b -p warning..alert --no-pager
+exec > >(tee -a "$OUT") 2>&1
 
-echo
-echo "============================================================"
-echo " 5. ERRORES DEL BOOT ANTERIOR"
-echo "============================================================"
-journalctl -b -1 -p warning..alert --no-pager
+section() {
+    echo
+    echo "================================================================================"
+    echo "$1"
+    echo "================================================================================"
+}
 
-echo
-echo "============================================================"
-echo " 6. ULTIMOS EVENTOS DEL BOOT ANTERIOR"
-echo "============================================================"
-journalctl -b -1 --no-pager | tail -200
+cmd() {
+    echo
+    echo "+ $*"
+    "$@" 2>&1 || true
+}
 
-echo
-echo "============================================================"
-echo " 7. BUSCAR KERNEL PANIC / CRASH / WATCHDOG / OOM"
-echo "============================================================"
-journalctl -b -1 --no-pager | \
-grep -Ei "panic|oops|segfault|general protection|watchdog|soft lockup|hard lockup|hung task|blocked for more than|oom|out of memory|killed process|kernel BUG|fatal|machine check|mce|hardware error"
+have() {
+    command -v "$1" >/dev/null 2>&1
+}
 
-echo
-echo "============================================================"
-echo " 8. KERNEL DEL BOOT ACTUAL"
-echo "============================================================"
-journalctl -k -b --no-pager | \
-grep -Ei "error|fail|critical|panic|oops|watchdog|lockup|hung|oom|mce|hardware|I/O error|reset|timeout"
+echo "NSA - Linux Full Diagnostic"
+echo "Host       : $HOST"
+echo "Inicio     : $(date)"
+echo "Usuario    : $(id 2>/dev/null)"
+echo "Salida     : $OUT"
+echo "Modo       : SOLO LECTURA"
 
-echo
-echo "============================================================"
-echo " 9. KERNEL DEL BOOT ANTERIOR"
-echo "============================================================"
-journalctl -k -b -1 --no-pager | \
-grep -Ei "error|fail|critical|panic|oops|watchdog|lockup|hung|oom|mce|hardware|I/O error|reset|timeout"
+section "01. INFORMACION GENERAL DEL SISTEMA"
+cmd date
+cmd hostname
+cmd hostnamectl
+cmd uname -a
+cmd cat /etc/os-release
+cmd uptime
+cmd who -b
+cmd who
+cmd w
+cmd id
 
-echo
-echo "============================================================"
-echo " 10. OOM / FALTA DE MEMORIA"
-echo "============================================================"
-journalctl --no-pager | \
-grep -Ei "out of memory|oom-killer|oom_reaper|killed process" | tail -100
+section "02. ESTADO DE CPU / MEMORIA / CARGA"
+cmd free -h
+cmd free -m
+cmd vmstat 1 5
+cmd uptime
+cmd cat /proc/loadavg
+cmd grep -E 'MemTotal|MemFree|MemAvailable|Buffers|Cached|SwapTotal|SwapFree|Dirty|Writeback|Slab' /proc/meminfo
 
-echo
-echo "============================================================"
-echo " 11. WATCHDOG / HANG / LOCKUP"
-echo "============================================================"
-journalctl --no-pager | \
-grep -Ei "watchdog|soft lockup|hard lockup|hung task|blocked for more than" | tail -100
+if have mpstat; then
+    cmd mpstat -P ALL 1 5
+fi
 
+section "03. TOP PROCESOS"
+echo "--- Top CPU ---"
+ps aux --sort=-%cpu 2>/dev/null | head -40 || true
 echo
-echo "============================================================"
-echo " 12. ERRORES DE DISCO / STORAGE / FILESYSTEM"
-echo "============================================================"
-journalctl -k --no-pager | \
-grep -Ei "I/O error|buffer I/O|blk_update|critical medium|filesystem error|EXT4-fs error|XFS.*error|read-only|reset.*disk|timed out" | tail -150
+echo "--- Top MEMORIA ---"
+ps aux --sort=-%mem 2>/dev/null | head -40 || true
+echo
+echo "--- Procesos en estado D (I/O no interrumpible) ---"
+ps -eo pid,ppid,user,stat,etime,%cpu,%mem,comm,args | awk '$4 ~ /^D/ {print}' || true
 
-echo
-echo "============================================================"
-echo " 13. HARDWARE / CPU / MCE"
-echo "============================================================"
-journalctl -k --no-pager | \
-grep -Ei "mce|machine check|hardware error|EDAC|temperature|thermal|corrected error|uncorrected error" | tail -100
+section "04. FILESYSTEM / ESPACIO / INODOS / MONTAJES"
+cmd df -hT
+cmd df -i
+cmd mount
+cmd findmnt
+cmd lsblk -o NAME,KNAME,TYPE,SIZE,FSTYPE,FSVER,MOUNTPOINTS,MODEL,SERIAL,ROTA,STATE
 
-echo
-echo "============================================================"
-echo " 14. COREDUMPS"
-echo "============================================================"
-coredumpctl list --no-pager 2>/dev/null | tail -100
+section "05. HISTORIAL DE BOOTS"
+cmd journalctl --list-boots --no-pager
+cmd last -x -F
 
-echo
-echo "============================================================"
-echo " 15. SERVICIOS FALLIDOS"
-echo "============================================================"
-systemctl --failed --no-pager
+section "06. BOOT ACTUAL - WARNINGS Y ERRORES"
+cmd journalctl -b 0 -p warning..alert --no-pager
 
-echo
-echo "============================================================"
-echo " 16. TIEMPO DEL BOOT"
-echo "============================================================"
-systemd-analyze 2>/dev/null
-systemd-analyze blame 2>/dev/null | head -30
+section "07. BOOT ACTUAL - ULTIMOS 500 EVENTOS"
+journalctl -b 0 --no-pager 2>/dev/null | tail -500 || true
 
-echo
-echo "============================================================"
-echo " 17. USO ACTUAL DE RECURSOS"
-echo "============================================================"
-free -h
-df -h
-df -i
-uptime
+CRITPAT='panic|oops|kernel BUG|BUG:|general protection|segfault|watchdog|soft lockup|hard lockup|hung task|blocked for more than|oom|out of memory|oom-killer|oom_reaper|killed process|fatal|machine check|mce|hardware error|I/O error|buffer I/O|blk_update|critical medium|filesystem error|EXT4-fs error|XFS.*error|read-only|reset|timeout|timed out|thermal|temperature|shutdown|reboot|poweroff|halt|call trace|rcu.*stall|NMI watchdog'
 
+for B in -1 -2 -3 -4 -5; do
+    section "08. BOOT $B - EXISTENCIA / PRIMER Y ULTIMO EVENTO"
+    if ! journalctl -b "$B" -n 1 --no-pager >/dev/null 2>&1; then
+        echo "Boot $B no disponible en journal."
+        continue
+    fi
+
+    journalctl -b "$B" --no-pager 2>/dev/null | head -20 || true
+    echo
+    echo "-------------------- ULTIMOS 350 EVENTOS --------------------"
+    journalctl -b "$B" --no-pager 2>/dev/null | tail -350 || true
+
+    echo
+    echo "-------------------- EVENTOS CRITICOS FILTRADOS --------------------"
+    journalctl -b "$B" --no-pager 2>/dev/null | grep -Ei "$CRITPAT" | tail -350 || true
+
+    echo
+    echo "-------------------- KERNEL DEL BOOT $B --------------------"
+    journalctl -k -b "$B" --no-pager 2>/dev/null | \
+        grep -Ei 'panic|oops|BUG|segfault|watchdog|lockup|hung|oom|mce|hardware|I/O|filesystem|EXT4|XFS|read-only|reset|timeout|timed out|thermal|temperature|call trace|rcu.*stall' | \
+        tail -350 || true
+done
+
+section "09. KERNEL ACTUAL - MENSAJES RELEVANTES"
+journalctl -k -b 0 --no-pager 2>/dev/null | \
+    grep -Ei 'panic|oops|BUG|segfault|watchdog|lockup|hung|oom|mce|hardware|I/O|filesystem|EXT4|XFS|read-only|reset|timeout|timed out|thermal|temperature|call trace|rcu.*stall' | \
+    tail -400 || true
+
+section "10. DMESG ACTUAL"
+if dmesg -T >/dev/null 2>&1; then
+    dmesg -T | tail -500 || true
+else
+    dmesg | tail -500 || true
+fi
+
+section "11. OOM / MEMORY PRESSURE - HISTORICO"
+journalctl --no-pager 2>/dev/null | \
+    grep -Ei 'out of memory|oom-killer|oom_reaper|killed process|memory cgroup out of memory|page allocation failure' | \
+    tail -400 || true
+
+section "12. WATCHDOG / LOCKUP / HANG - HISTORICO"
+journalctl --no-pager 2>/dev/null | \
+    grep -Ei 'watchdog|soft lockup|hard lockup|hung task|blocked for more than|rcu.*stall|NMI watchdog' | \
+    tail -400 || true
+
+section "13. STORAGE / FILESYSTEM / I-O - HISTORICO"
+journalctl -k --no-pager 2>/dev/null | \
+    grep -Ei 'I/O error|buffer I/O|blk_update|critical medium|medium error|filesystem error|EXT4-fs error|XFS.*error|read-only|reset.*disk|timed out|nvme.*error|scsi.*error|ata.*error|sd .*error|blk.*error' | \
+    tail -500 || true
+
+section "14. HARDWARE / CPU / MCE / EDAC / TERMICO"
+journalctl -k --no-pager 2>/dev/null | \
+    grep -Ei 'mce|machine check|hardware error|EDAC|thermal|temperature|corrected error|uncorrected error|CPU.*error|memory failure' | \
+    tail -400 || true
+
+section "15. COREDUMPS"
+if have coredumpctl; then
+    cmd coredumpctl list --no-pager
+else
+    echo "coredumpctl no disponible."
+fi
+
+section "16. SERVICIOS FALLIDOS Y ESTADO SYSTEMD"
+cmd systemctl --failed --no-pager
+cmd systemctl --state=failed --no-pager
+cmd systemctl is-system-running
+
+section "17. SERVICIOS WEB / PHP / BASE DE DATOS"
+SERVICES="httpd apache2 nginx php-fpm php7.4-fpm php8.0-fpm php8.1-fpm php8.2-fpm php8.3-fpm mysqld mysql mariadb"
+
+for SVC in $SERVICES; do
+    if systemctl list-unit-files "${SVC}.service" --no-pager 2>/dev/null | grep -q "^${SVC}.service"; then
+        echo
+        echo "-------------------- $SVC --------------------"
+        systemctl status "$SVC" --no-pager -l 2>&1 || true
+    fi
+done
+
+section "18. LOGS SERVICIOS WEB / PHP / DB - BOOT ACTUAL"
+for SVC in $SERVICES; do
+    if systemctl list-unit-files "${SVC}.service" --no-pager 2>/dev/null | grep -q "^${SVC}.service"; then
+        echo
+        echo "-------------------- $SVC / boot actual --------------------"
+        journalctl -u "$SVC" -b 0 --no-pager -n 350 2>&1 || true
+    fi
+done
+
+section "19. LOGS SERVICIOS WEB / PHP / DB - BOOT ANTERIOR"
+for SVC in $SERVICES; do
+    if systemctl list-unit-files "${SVC}.service" --no-pager 2>/dev/null | grep -q "^${SVC}.service"; then
+        echo
+        echo "-------------------- $SVC / boot -1 --------------------"
+        journalctl -u "$SVC" -b -1 --no-pager -n 500 2>&1 || true
+    fi
+done
+
+section "20. LOGS APACHE / NGINX EN DISCO"
+for LOG in \
+    /var/log/httpd/error_log \
+    /var/log/httpd/access_log \
+    /var/log/apache2/error.log \
+    /var/log/apache2/access.log \
+    /var/log/nginx/error.log \
+    /var/log/nginx/access.log
+do
+    if [ -f "$LOG" ]; then
+        echo
+        echo "-------------------- $LOG (ultimas 300 lineas) --------------------"
+        tail -300 "$LOG" 2>&1 || true
+    fi
+done
+
+section "21. LOGS MYSQL / MARIADB EN DISCO"
+for LOG in \
+    /var/log/mysqld.log \
+    /var/log/mysql/error.log \
+    /var/log/mysql/mysqld.log \
+    /var/log/mariadb/mariadb.log \
+    /var/log/mariadb/mariadb-error.log
+do
+    if [ -f "$LOG" ]; then
+        echo
+        echo "-------------------- $LOG (ultimas 300 lineas) --------------------"
+        tail -300 "$LOG" 2>&1 || true
+    fi
+done
+
+section "22. LOGS GENERALES DEL SISTEMA"
+for LOG in /var/log/messages /var/log/syslog /var/log/kern.log; do
+    if [ -f "$LOG" ]; then
+        echo
+        echo "-------------------- $LOG (ultimas 500 lineas) --------------------"
+        tail -500 "$LOG" 2>&1 || true
+    fi
+done
+
+section "23. RED - INTERFACES / RUTAS / ERRORES"
+cmd ip -br addr
+cmd ip -s link
+cmd ip route
+cmd ip rule
+
+if have nmcli; then
+    cmd nmcli general status
+    cmd nmcli device status
+fi
+
+section "24. PUERTOS Y SOCKETS"
+if have ss; then
+    cmd ss -s
+    cmd ss -lntup
+    echo
+    echo "--- Conexiones TCP ---"
+    ss -antp 2>/dev/null | head -500 || true
+elif have netstat; then
+    cmd netstat -s
+    cmd netstat -lntup
+fi
+
+section "25. DNS / RESOLUCION"
+cmd cat /etc/resolv.conf
+cmd getent hosts nsa.com.py
+if have resolvectl; then
+    cmd resolvectl status
+fi
+
+section "26. PRUEBA HTTP/HTTPS LOCAL"
+if have curl; then
+    echo
+    echo "--- http://127.0.0.1 ---"
+    curl -vkI --max-time 10 http://127.0.0.1/ 2>&1 || true
+
+    echo
+    echo "--- https://127.0.0.1 ---"
+    curl -vkI --max-time 10 https://127.0.0.1/ 2>&1 || true
+
+    echo
+    echo "--- https://nsa.com.py ---"
+    curl -vkI --max-time 15 https://nsa.com.py/ 2>&1 || true
+else
+    echo "curl no disponible."
+fi
+
+section "27. CONEXIONES A MYSQL / MARIADB"
+if have mysqladmin; then
+    mysqladmin ping 2>&1 || true
+fi
+ps -ef | grep -Ei '[m]ysql|[m]ariadb' || true
+
+section "28. APACHE / PHP - VERSIONES Y MODULOS"
+if have httpd; then
+    cmd httpd -V
+    cmd httpd -M
+fi
+if have apache2ctl; then
+    cmd apache2ctl -V
+    cmd apache2ctl -M
+fi
+if have php; then
+    cmd php -v
+    cmd php -m
+fi
+
+section "29. LIMITES DEL SISTEMA"
+cmd ulimit -a
+cmd sysctl fs.file-nr
+cmd sysctl fs.file-max
+cmd sysctl net.core.somaxconn
+cmd sysctl net.ipv4.tcp_max_syn_backlog
+
+section "30. JOURNALD - PERSISTENCIA Y USO"
+if [ -d /var/log/journal ]; then
+    echo "/var/log/journal existe: journal persistente probablemente habilitado."
+    du -sh /var/log/journal 2>/dev/null || true
+else
+    echo "/var/log/journal NO existe."
+    echo "Los boots anteriores podrían no conservarse si journald está en modo volátil."
+fi
+cmd journalctl --disk-usage
+
+section "31. REINICIO / SHUTDOWN / POWER EVENTS"
+journalctl --no-pager 2>/dev/null | \
+    grep -Ei 'systemd-shutdown|shutting down|shutdown|reboot|poweroff|power key|reboot:|restarting system|watchdog|panic' | \
+    tail -500 || true
+
+section "32. AUDITORIA DE REBOOT / SHUTDOWN (SI EXISTE auditd)"
+if have ausearch; then
+    ausearch -m SYSTEM_BOOT,SYSTEM_SHUTDOWN 2>&1 | tail -500 || true
+else
+    echo "ausearch no disponible."
+fi
+
+section "33. CRON / TIMERS / TAREAS PROGRAMADAS"
+cmd systemctl list-timers --all --no-pager
+if [ -f /etc/crontab ]; then
+    cmd cat /etc/crontab
+fi
+if [ -d /etc/cron.d ]; then
+    echo
+    echo "--- /etc/cron.d ---"
+    ls -la /etc/cron.d 2>&1 || true
+fi
+
+section "34. PAQUETES DE KERNEL INSTALADOS"
+if have rpm; then
+    rpm -qa | grep -Ei '^kernel|^systemd|^httpd|^php|^mysql|^mariadb' | sort || true
+elif have dpkg; then
+    dpkg -l | grep -Ei 'linux-image|systemd|apache2|nginx|php|mysql|mariadb' || true
+fi
+
+section "35. KERNEL CMDLINE / GRUB INFO BASICA"
+cmd cat /proc/cmdline
+if [ -f /etc/default/grub ]; then
+    cmd cat /etc/default/grub
+fi
+
+section "36. SELINUX / FIREWALL"
+if have getenforce; then
+    cmd getenforce
+fi
+if have sestatus; then
+    cmd sestatus
+fi
+if have firewall-cmd; then
+    cmd firewall-cmd --state
+    cmd firewall-cmd --list-all
+fi
+
+section "37. MUESTRA DE EVENTOS RECIENTES DEL JOURNAL"
+journalctl --since "-2 hours" --no-pager 2>/dev/null | tail -1000 || true
+
+section "38. FIN"
+echo "Fin        : $(date)"
+echo "Host       : $HOST"
+echo "Archivo    : $OUT"
 echo
-echo "============================================================"
-echo " 18. ULTIMOS MENSAJES DEL KERNEL"
-echo "============================================================"
-dmesg -T 2>/dev/null | tail -200
+echo "IMPORTANTE:"
+echo "Subir este archivo TXT para análisis:"
+echo "$OUT"
