@@ -1,0 +1,121 @@
+echo "============================================================"
+echo " 1. INFORMACION GENERAL"
+echo "============================================================"
+date
+hostnamectl 2>/dev/null
+uname -a
+uptime
+who -b
+
+echo
+echo "============================================================"
+echo " 2. HISTORIAL DE BOOTS"
+echo "============================================================"
+journalctl --list-boots --no-pager
+
+echo
+echo "============================================================"
+echo " 3. HISTORIAL DE REBOOT / SHUTDOWN / CRASH"
+echo "============================================================"
+last -x | head -50
+
+echo
+echo "============================================================"
+echo " 4. ERRORES DEL BOOT ACTUAL"
+echo "============================================================"
+journalctl -b -p warning..alert --no-pager
+
+echo
+echo "============================================================"
+echo " 5. ERRORES DEL BOOT ANTERIOR"
+echo "============================================================"
+journalctl -b -1 -p warning..alert --no-pager
+
+echo
+echo "============================================================"
+echo " 6. ULTIMOS EVENTOS DEL BOOT ANTERIOR"
+echo "============================================================"
+journalctl -b -1 --no-pager | tail -200
+
+echo
+echo "============================================================"
+echo " 7. BUSCAR KERNEL PANIC / CRASH / WATCHDOG / OOM"
+echo "============================================================"
+journalctl -b -1 --no-pager | \
+grep -Ei "panic|oops|segfault|general protection|watchdog|soft lockup|hard lockup|hung task|blocked for more than|oom|out of memory|killed process|kernel BUG|fatal|machine check|mce|hardware error"
+
+echo
+echo "============================================================"
+echo " 8. KERNEL DEL BOOT ACTUAL"
+echo "============================================================"
+journalctl -k -b --no-pager | \
+grep -Ei "error|fail|critical|panic|oops|watchdog|lockup|hung|oom|mce|hardware|I/O error|reset|timeout"
+
+echo
+echo "============================================================"
+echo " 9. KERNEL DEL BOOT ANTERIOR"
+echo "============================================================"
+journalctl -k -b -1 --no-pager | \
+grep -Ei "error|fail|critical|panic|oops|watchdog|lockup|hung|oom|mce|hardware|I/O error|reset|timeout"
+
+echo
+echo "============================================================"
+echo " 10. OOM / FALTA DE MEMORIA"
+echo "============================================================"
+journalctl --no-pager | \
+grep -Ei "out of memory|oom-killer|oom_reaper|killed process" | tail -100
+
+echo
+echo "============================================================"
+echo " 11. WATCHDOG / HANG / LOCKUP"
+echo "============================================================"
+journalctl --no-pager | \
+grep -Ei "watchdog|soft lockup|hard lockup|hung task|blocked for more than" | tail -100
+
+echo
+echo "============================================================"
+echo " 12. ERRORES DE DISCO / STORAGE / FILESYSTEM"
+echo "============================================================"
+journalctl -k --no-pager | \
+grep -Ei "I/O error|buffer I/O|blk_update|critical medium|filesystem error|EXT4-fs error|XFS.*error|read-only|reset.*disk|timed out" | tail -150
+
+echo
+echo "============================================================"
+echo " 13. HARDWARE / CPU / MCE"
+echo "============================================================"
+journalctl -k --no-pager | \
+grep -Ei "mce|machine check|hardware error|EDAC|temperature|thermal|corrected error|uncorrected error" | tail -100
+
+echo
+echo "============================================================"
+echo " 14. COREDUMPS"
+echo "============================================================"
+coredumpctl list --no-pager 2>/dev/null | tail -100
+
+echo
+echo "============================================================"
+echo " 15. SERVICIOS FALLIDOS"
+echo "============================================================"
+systemctl --failed --no-pager
+
+echo
+echo "============================================================"
+echo " 16. TIEMPO DEL BOOT"
+echo "============================================================"
+systemd-analyze 2>/dev/null
+systemd-analyze blame 2>/dev/null | head -30
+
+echo
+echo "============================================================"
+echo " 17. USO ACTUAL DE RECURSOS"
+echo "============================================================"
+free -h
+df -h
+df -i
+uptime
+
+echo
+echo "============================================================"
+echo " 18. ULTIMOS MENSAJES DEL KERNEL"
+echo "============================================================"
+dmesg -T 2>/dev/null | tail -200
